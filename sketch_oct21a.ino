@@ -366,8 +366,16 @@ bool     viaWeb    = false;    // 目前指令是否來自網頁
 bool     holdWatch = false;    // 轉向由網頁按住觸發 → 啟用心跳逾時
 uint32_t lastBeat  = 0;
 
-uint8_t  reloadStep = 0;
-uint32_t reloadAt   = 0;
+// ---- 歸位（含緩動）----
+constexpr uint16_t RELOAD_EASE_MS   = 600;    // 每個關節緩動時間（位置已知時）
+constexpr uint16_t RELOAD_GAP_MS    = 300;    // 髖 → 腳中、腳中 → 腳尖 之間的等待
+constexpr uint16_t RELOAD_GROUP_MS  = 1500;   // A、B 做完 → 換 C、D 的等待
+uint8_t  reloadStep   = 0;
+uint32_t reloadAt     = 0;
+bool     reloadMoving = false;
+uint32_t reloadT0     = 0;
+uint16_t reloadDur    = 0;
+float    reloadFrom[2];
 
 bool isRunning() { return mode == M_WALK || mode == M_TURN; }
 bool canEdit()   { return mode == M_OFF || mode == M_HOME || mode == M_IDLE; }
@@ -429,25 +437,57 @@ void reload() {                        // 非阻塞，歸位中仍可按 s
   resetState();
   mode = M_RELOAD;
   reloadStep = 0;
+  reloadMoving = false;
   reloadAt = millis();
 }
 
+// 順序：A、B 的髖 → 腳中 → 腳尖，再 C、D 的髖 → 腳中 → 腳尖
+// 位置已知的關節用 smoothstep 緩動；位置未知（剛開機 / 斷電後）的直接到位
 void updateReload() {
   if (mode != M_RELOAD) return;
-  if ((int32_t)(millis() - reloadAt) < 0) return;
+  uint32_t now = millis();
+
+  if (reloadMoving) {                            // 正在緩動
+    uint8_t grp = reloadStep / 3, j = reloadStep % 3;
+    float u = reloadDur ? (now - reloadT0) / (float)reloadDur : 1.0f;
+    if (u > 1.0f) u = 1.0f;
+    float e = u * u * (3.0f - 2.0f * u);
+    bool done = (u >= 1.0f);
+
+    for (uint8_t k = 0; k < 2; k++) {
+      uint8_t l  = grp * 2 + k;
+      uint8_t ch = legs[l][j];
+      float target = HOME[l][j];
+      if (isnan(reloadFrom[k])) setServoEx(ch, target, true);   // 位置未知：直接到位
+      else setServoEx(ch, reloadFrom[k] + (target - reloadFrom[k]) * e, done);
+    }
+    if (!done) return;
+
+    reloadMoving = false;
+    reloadAt = now + (j < 2 ? RELOAD_GAP_MS : RELOAD_GROUP_MS);
+    reloadStep++;
+    return;
+  }
+
+  if ((int32_t)(now - reloadAt) < 0) return;     // 等待中
 
   if (reloadStep >= 6) {
     mode = M_HOME;
     Serial.println("reload done");
     return;
   }
+
+  // 開始下一個關節：記錄起點
   uint8_t grp = reloadStep / 3, j = reloadStep % 3;
+  bool anyKnown = false;
   for (uint8_t k = 0; k < 2; k++) {
     uint8_t l = grp * 2 + k;
-    setServoEx(legs[l][j], HOME[l][j], true);
+    reloadFrom[k] = curAngle[legs[l][j]];
+    if (!isnan(reloadFrom[k])) anyKnown = true;
   }
-  reloadAt = millis() + (j < 2 ? 500 : 2000);
-  reloadStep++;
+  reloadDur    = anyKnown ? RELOAD_EASE_MS : 0;   // 兩顆都未知就不用等緩動時間
+  reloadT0     = now;
+  reloadMoving = true;
 }
 
 // ---------- 階段控制 ----------

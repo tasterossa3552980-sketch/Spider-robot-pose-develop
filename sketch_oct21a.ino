@@ -1,8 +1,15 @@
+// ===== 板子：ESP32 DevKit V1（30 針，ESP32-WROOM-32）=====
+// Arduino IDE → 開發板選「ESP32 Dev Module」
+// PCA9685：SDA → GPIO21、SCL → GPIO22、VCC → 3V3、GND → GND、V+ → 外部 5V
 #include <Wire.h>
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
 #include <Adafruit_PWMServoDriver.h>
+
+// I2C 腳位（原版 ESP32 預設；GPIO 6~11 接內部 Flash，不可使用）
+constexpr int I2C_SDA = 21;
+constexpr int I2C_SCL = 22;
 
 Adafruit_PWMServoDriver pwm(0x40);
 WebServer server(80);
@@ -1414,10 +1421,10 @@ void handleStand() {
 // ---------- Arduino ----------
 void setup() {
   Serial.begin(115200);
-  Wire.begin(8, 9);                // PCA9685 走 Wire（I2C0）
+  Wire.begin(I2C_SDA, I2C_SCL);    // ESP32 DevKit V1：SDA = GPIO21、SCL = GPIO22
 
   if (!pwm.begin()) {
-    Serial.println("PCA9685 Not Found.");
+    Serial.println("PCA9685 Not Found.（請檢查 SDA=GPIO21、SCL=GPIO22 接線）");
     while (true) delay(1000);
   } else {
     Serial.println("PCA9685 Found.");
